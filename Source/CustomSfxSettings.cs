@@ -66,19 +66,47 @@ public sealed class CustomSfxSettings : EverestModuleSettings
             OnRestore?.Invoke();
         }
 
-        // ---- 高亮行跟踪（供菜单里的试听键使用）----
+        // ---- 高亮行跟踪 + 「已替换」配色 ----
 
         private static SfxSlot lastHighlighted;
         private static DateTime lastHighlightedTime;
 
+        private static readonly Color BoundColor = new Color(1f, 0.84f, 0.4f);
+
         public override void Render(Vector2 position, bool highlighted)
         {
-            base.Render(position, highlighted);
-            if (highlighted && Slot != null)
+            if (highlighted)
             {
-                lastHighlighted = Slot;
-                lastHighlightedTime = DateTime.UtcNow;
+                if (Slot != null)
+                {
+                    lastHighlighted = Slot;
+                    lastHighlightedTime = DateTime.UtcNow;
+                }
+
+                base.Render(position, highlighted);
+                return;
             }
+
+            // 有生效绑定的行换个颜色，一眼看出哪些被替换过；选中时仍用游戏自己的高亮色。
+            if (Slot != null && Replacer?.HasBinding(Slot) == true)
+            {
+                DrawBoundLabel(position);
+                return;
+            }
+
+            base.Render(position, highlighted);
+        }
+
+        /// <summary>照搬 Celeste 的 Button.Render，只把文字颜色换成「已替换」色。</summary>
+        private void DrawBoundLabel(Vector2 position)
+        {
+            var alpha = Container.Alpha;
+            var color = BoundColor * alpha;
+            var outline = Color.Black * alpha * alpha * alpha;
+            var centered = Container.InnerContent == TextMenu.InnerContentMode.TwoColumn && !AlwaysCenter;
+            var pos = position + (centered ? new Vector2(Container.Width * 0.5f, 0f) : Vector2.Zero);
+            var justify = new Vector2(centered ? 0.5f : 0f, 0.5f);
+            ActiveFont.DrawOutline(Label, pos, justify, Vector2.One, color, 2f, outline);
         }
 
         public static SfxSlot GetHighlightedSlot()
@@ -233,14 +261,14 @@ public sealed class CustomSfxSettings : EverestModuleSettings
         menu.Add(item);
     }
 
-    /// <summary>释放全部 FMOD.Sound 并重新扫描；给出可感知的反馈。</summary>
+    /// <summary>清空全部替换：删导入副本、清绑定，一切回原版。</summary>
     public void CreateReloadAudioEntry(TextMenu menu, bool inGame)
     {
         var baseLabel = Dialog.Clean("customsfxreplacer_reloadaudio", Dialog.Language);
         var item = new TextMenu.Button(baseLabel);
         item.Pressed(() =>
         {
-            Replacer?.Reload();
+            Replacer?.ResetAll();
             RefreshSlotLabels();
             Audio.Play(SFX.ui_main_button_select);
             item.Label = Dialog.Clean("customsfxreplacer_reloadaudio_done", Dialog.Language)
@@ -263,18 +291,11 @@ public sealed class CustomSfxSettings : EverestModuleSettings
     private string SlotLabel(SfxSlot slot)
     {
         var name = slot.GetDisplayName();
-        var original = Dialog.Clean("customsfxreplacer_original", Dialog.Language);
         var file = Replacer?.GetBindingFileName(slot);
-        if (!string.IsNullOrEmpty(file))
-        {
-            return name + "：" + file;
-        }
-
-        // 被左键收起时也把文件名带上，提示右键能切回来。
-        var off = Replacer?.GetDisabledFileName(slot);
-        return string.IsNullOrEmpty(off)
-            ? name + "：" + original
-            : name + "：" + original + " → " + off;
+        var shown = string.IsNullOrEmpty(file)
+            ? Dialog.Clean("customsfxreplacer_original", Dialog.Language)
+            : file;
+        return name + "：" + shown;
     }
 
     private string ActivePackLabel()

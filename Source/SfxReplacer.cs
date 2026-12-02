@@ -179,6 +179,44 @@ internal sealed class SfxReplacer
         RebuildResolvedBindings();
     }
 
+    /// <summary>
+    /// 「清空全部」：删掉导入目录里的音频副本、清空全部绑定（含被收起的），一切回到原版。
+    /// </summary>
+    public void ResetAll()
+    {
+        StopAllChannels();
+        StopPreviewInstance(restorePause: true);
+        ReleaseSounds();
+
+        bindings.Clear();
+        disabledBindings.Clear();
+        SaveBindings();
+        SaveDisabledBindings();
+
+        var dir = ImportDir;
+        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+        {
+            try
+            {
+                foreach (var file in Directory.GetFiles(dir))
+                {
+                    if (IsAudioFile(file))
+                    {
+                        File.Delete(file);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log(LogLevel.Warn, Tag, "清空导入目录出错：" + e.Message);
+            }
+        }
+
+        RefreshImports();
+        RebuildResolvedBindings();
+        Logger.Log(LogLevel.Info, Tag, "已清空全部导入与绑定，恢复原版。");
+    }
+
     /// <summary>循环切换到下一个音效包。</summary>
     public void CyclePack()
     {
