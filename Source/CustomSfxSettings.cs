@@ -100,12 +100,20 @@ public sealed class CustomSfxSettings : EverestModuleSettings
         /// <summary>照搬 Celeste 的 Button.Render，只把文字颜色换成「已替换」色。</summary>
         private void DrawBoundLabel(Vector2 position)
         {
+            if (Container == null)
+            {
+                return;
+            }
+
             var alpha = Container.Alpha;
             var color = BoundColor * alpha;
             var outline = Color.Black * alpha * alpha * alpha;
-            var centered = Container.InnerContent == TextMenu.InnerContentMode.TwoColumn && !AlwaysCenter;
-            var pos = position + (centered ? new Vector2(Container.Width * 0.5f, 0f) : Vector2.Zero);
-            var justify = new Vector2(centered ? 0.5f : 0f, 0.5f);
+
+            // 与原版一致：TwoColumn 且非 AlwaysCenter 是左对齐（不偏移、justify 0），
+            // 其余情况居中（右移半宽、justify 0.5）。
+            var leftAligned = Container.InnerContent == TextMenu.InnerContentMode.TwoColumn && !AlwaysCenter;
+            var pos = position + (leftAligned ? Vector2.Zero : new Vector2(Container.Width * 0.5f, 0f));
+            var justify = new Vector2(leftAligned ? 0f : 0.5f, 0.5f);
             ActiveFont.DrawOutline(Label, pos, justify, Vector2.One, color, 2f, outline);
         }
 

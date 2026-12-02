@@ -200,9 +200,19 @@ internal sealed class SfxReplacer
             {
                 foreach (var file in Directory.GetFiles(dir))
                 {
-                    if (IsAudioFile(file))
+                    if (!IsAudioFile(file))
+                    {
+                        continue;
+                    }
+
+                    // 单个文件被占用时只跳过它，别让整轮清理中断。
+                    try
                     {
                         File.Delete(file);
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Log(LogLevel.Warn, Tag, "删除导入文件失败 '" + file + "'：" + e.Message);
                     }
                 }
             }
@@ -475,7 +485,11 @@ internal sealed class SfxReplacer
     /// <summary>右键：把上次「恢复原版」收起来的文件重新绑上。</summary>
     public bool EnableSlot(SfxSlot slot)
     {
-        if (slot == null || !disabledBindings.TryGetValue(slot.Id, out var rel) || string.IsNullOrWhiteSpace(rel))
+        // resolvedDisabledBindings 只装「文件仍存在」的条目：文件被外部删掉时按右键不该假装成功。
+        if (slot == null
+            || !resolvedDisabledBindings.ContainsKey(slot.Id)
+            || !disabledBindings.TryGetValue(slot.Id, out var rel)
+            || string.IsNullOrWhiteSpace(rel))
         {
             return false;
         }
