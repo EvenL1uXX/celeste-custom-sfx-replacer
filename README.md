@@ -7,6 +7,10 @@
 - **一次性音效**（跳跃、冲刺、死亡、草莓……）：拦截 `Audio.Play` 的五个重载。
 - **实体循环音**（凯文块冲锋/回程等）：拦截 `SoundSource.Play`，按 `_loop` 自动循环播放，实体停下/撞墙/离场即切。
 
+## 安装
+
+下载仓库根目录的 **`CustomSfxReplacer.zip`**，整个丢进 `Celeste\Mods\` 里，Everest 启动时会自动解压；或者解压后放成 `Mods\CustomSfxReplacer\`（`everest.yaml` 与 `Code\` 同级）。
+
 ## 怎么用（最省事）
 
 启动游戏 → 主菜单 **Mod Options** → **CustomSfxReplacer**。
