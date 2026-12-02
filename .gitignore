@@ -1,0 +1,58 @@
+﻿# ---- 绉佷汉 / 鏁忔劅 ----
+config.json
+config.local.*
+*.local.json
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+secrets.*
+credentials.*
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---- Node ----
+node_modules/
+build/
+.next/
+.cache/
+out/
+
+# ---- 鐢熸垚鐗?/ 鏃ュ織 ----
+*.log
+*.tmp
+~$*
+tmp/
+涓存椂/
+temp/
+淇濈暀/
+
+# ---- 濯掍綋涓庝簩杩涘埗浜х墿锛堥渶瑕佸氨鍙栨秷娉ㄩ噴锛?---
+# *.wav
+# *.mp3
+# *.mp4
+# *.mov
+# *.psd
+# *.blend
+
+# ---- 缂栬緫鍣?/ 绯荤粺 ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- C# 构建产物 ----
+**/bin/
+**/obj/
+.vs/
+*.user
