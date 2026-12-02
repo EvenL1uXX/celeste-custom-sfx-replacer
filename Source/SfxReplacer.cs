@@ -50,6 +50,13 @@ internal sealed class SfxReplacer
     private readonly Dictionary<string, string> resolvedBindings =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    // 被「恢复原版」按下后暂时停用的绑定（slot → 文件名），按右键可以原样切回来。
+    private readonly Dictionary<string, string> disabledBindings =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, string> resolvedDisabledBindings =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     // 探针日志节流：路径 → 上次写日志的场景时间
     private readonly Dictionary<string, double> lastProbeLogTime =
         new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -90,6 +97,7 @@ internal sealed class SfxReplacer
     private bool probeKeyDown;
 
     private FMOD.Studio.EventInstance activePreviewInstance;
+    private FMOD.Channel activePreviewChannel;
     private bool previewUnpausedGameplayBus;
     private bool previewPausedAmbienceBus;
     private bool previewPausedOtherInstances;
@@ -122,6 +130,8 @@ internal sealed class SfxReplacer
     public string ImportDir => string.IsNullOrEmpty(ModRoot) ? null : Path.Combine(ModRoot, "CustomSFX", "Import");
 
     private string BindingsPath => string.IsNullOrEmpty(ModRoot) ? null : Path.Combine(ModRoot, "CustomSFX", "bindings.json");
+
+    private string DisabledBindingsPath => string.IsNullOrEmpty(ModRoot) ? null : Path.Combine(ModRoot, "CustomSFX", "bindings_off.json");
 
     private string PackRoot
     {
@@ -383,6 +393,74 @@ internal sealed class SfxReplacer
         }
     }
 
+    /// <summary>
+    /// 左键：暂时恢复原版。绑定文件不删，挪进 disabled 表，右键可以原样切回来。
+    /// 返回 false 表示这个槽位本来就没绑定（播放「无效」提示音）。
+    /// </summary>
+    public bool DisableSlot(SfxSlot slot)
+    {
+        if (slot == null)
+        {
+            return false;
+        }
+
+        string rel = null;
+        if (!bindings.TryGetValue(slot.Id, out rel))
+        {
+            var legacy = LegacySlotId(slot);
+            if (legacy != null)
+            {
+                bindings.TryGetValue(legacy, out rel);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(rel))
+        {
+            return false;
+        }
+
+        bindings.Remove(slot.Id);
+        var legacyId = LegacySlotId(slot);
+        if (legacyId != null)
+        {
+            bindings.Remove(legacyId);
+        }
+
+        disabledBindings[slot.Id] = rel;
+        SaveBindings();
+        SaveDisabledBindings();
+        RebuildResolvedBindings();
+        Logger.Log(LogLevel.Info, Tag, "已恢复原版（可右键切回）：" + slot.Id);
+        return true;
+    }
+
+    /// <summary>右键：把上次「恢复原版」收起来的文件重新绑上。</summary>
+    public bool EnableSlot(SfxSlot slot)
+    {
+        if (slot == null || !disabledBindings.TryGetValue(slot.Id, out var rel) || string.IsNullOrWhiteSpace(rel))
+        {
+            return false;
+        }
+
+        bindings[slot.Id] = rel;
+        disabledBindings.Remove(slot.Id);
+        SaveBindings();
+        SaveDisabledBindings();
+        RebuildResolvedBindings();
+        Logger.Log(LogLevel.Info, Tag, "已切回自定义音效：" + slot.Id);
+        return true;
+    }
+
+    /// <summary>被停用的文件名（菜单里显示「原版 → xxx」用）。</summary>
+    public string GetDisabledFileName(SfxSlot slot)
+    {
+        return slot != null
+            && resolvedDisabledBindings.TryGetValue(slot.Id, out var file)
+            && !string.IsNullOrEmpty(file)
+            ? Path.GetFileName(file)
+            : null;
+    }
+
     /// <summary>直接把某个实体绑定到指定文件（导入后立即分配用）。</summary>
     public void BindSlot(string slotId, string absolutePath)
     {
@@ -392,8 +470,29 @@ internal sealed class SfxReplacer
         }
 
         bindings[slotId] = ToRelative(absolutePath);
+        disabledBindings.Remove(slotId);
         SaveBindings();
+        SaveDisabledBindings();
         RebuildResolvedBindings();
+    }
+
+    /// <summary>试听当前实际会听到的声音：有生效绑定就播自定义文件，否则播原版。</summary>
+    public void PreviewActive(SfxSlot slot)
+    {
+        if (slot == null)
+        {
+            return;
+        }
+
+        if (ResolveBindingFile(slot, out var file))
+        {
+            Logger.Log(LogLevel.Info, Tag, "试听自定义：" + Path.GetFileName(file));
+            StopPreviewInstance(restorePause: true);
+            PlayPreviewFile(file);
+            return;
+        }
+
+        PreviewOriginal(slot);
     }
 
     /// <summary>试听某实体当前绑定的文件。</summary>
@@ -468,6 +567,7 @@ internal sealed class SfxReplacer
             }
         }
 
+        LoadDisabledBindings();
         RebuildResolvedBindings();
     }
 
@@ -490,12 +590,66 @@ internal sealed class SfxReplacer
         }
     }
 
+    private void LoadDisabledBindings()
+    {
+        disabledBindings.Clear();
+        var path = DisabledBindingsPath;
+        if (!string.IsNullOrEmpty(path) && File.Exists(path))
+        {
+            try
+            {
+                var data = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
+                if (data != null)
+                {
+                    foreach (var kv in data)
+                    {
+                        if (!string.IsNullOrWhiteSpace(kv.Value))
+                        {
+                            disabledBindings[kv.Key] = kv.Value;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log(LogLevel.Warn, Tag, "读取停用绑定出错：" + e.Message);
+            }
+        }
+    }
+
+    private void SaveDisabledBindings()
+    {
+        var path = DisabledBindingsPath;
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, JsonSerializer.Serialize(disabledBindings, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception e)
+        {
+            Logger.Log(LogLevel.Warn, Tag, "保存停用绑定出错：" + e.Message);
+        }
+    }
+
     /// <summary>把相对路径绑定解析成绝对路径并检查存在性；只在加载/改绑/重载时调用。</summary>
     private void RebuildResolvedBindings()
     {
         resolvedBindings.Clear();
+        resolvedDisabledBindings.Clear();
+        ResolveInto(bindings, resolvedBindings, "绑定的文件不存在，已忽略：");
+        ResolveInto(disabledBindings, resolvedDisabledBindings, "停用的文件不存在，已忽略：");
+    }
+
+    private void ResolveInto(
+        Dictionary<string, string> source, Dictionary<string, string> target, string warnPrefix)
+    {
         var root = ModRoot;
-        foreach (var kv in bindings)
+        foreach (var kv in source)
         {
             if (string.IsNullOrWhiteSpace(kv.Value))
             {
@@ -515,11 +669,11 @@ internal sealed class SfxReplacer
 
             if (File.Exists(full))
             {
-                resolvedBindings[kv.Key] = full;
+                target[kv.Key] = full;
             }
             else
             {
-                Logger.Log(LogLevel.Warn, Tag, "绑定的文件不存在，已忽略：" + full);
+                Logger.Log(LogLevel.Warn, Tag, warnPrefix + full);
             }
         }
     }
@@ -887,7 +1041,7 @@ internal sealed class SfxReplacer
                 var slot = CustomSfxSettings.SlotButton.GetHighlightedSlot();
                 if (slot != null)
                 {
-                    PreviewOriginal(slot);
+                    PreviewActive(slot);
                 }
             }
             previewKeyDown = previewDown;
@@ -974,6 +1128,8 @@ internal sealed class SfxReplacer
 
     private void StopPreviewInstance(bool restorePause)
     {
+        StopPreviewChannel();
+
         if (activePreviewInstance != null)
         {
             try
@@ -1010,6 +1166,43 @@ internal sealed class SfxReplacer
                 Audio.PauseGameplaySfx = true;
             }
         }
+    }
+
+    // ---- 试听自定义文件（走底层通道，不受暂停总线影响） ----
+
+    private void PlayPreviewFile(string file)
+    {
+        if (string.IsNullOrEmpty(file))
+        {
+            return;
+        }
+
+        StopPreviewChannel();
+        if (!TryPlayLowLevel(file, false, out var channel))
+        {
+            return;
+        }
+
+        activePreviewChannel = channel;
+        activeChannels.Add(channel);
+    }
+
+    private void StopPreviewChannel()
+    {
+        if (activePreviewChannel == null)
+        {
+            return;
+        }
+
+        try
+        {
+            activePreviewChannel.stop();
+        }
+        catch
+        {
+            // 已停止的通道无需处理。
+        }
+        activePreviewChannel = null;
     }
 
     // ---- 试听期间冻结其它原版实例 ----

@@ -43,10 +43,11 @@ public sealed class CustomSfxSettings : EverestModuleSettings
         set { }
     }
 
-    /// <summary>支持确认键选文件、左右键恢复原版的实体行按钮。</summary>
+    /// <summary>实体行：确认键选文件，左键恢复原版、右键切回自定义。</summary>
     internal sealed class SlotButton : TextMenu.Button
     {
-        public Action OnReset;
+        public Action OnOriginal;
+        public Action OnRestore;
 
         public SfxSlot Slot { get; }
 
@@ -57,12 +58,12 @@ public sealed class CustomSfxSettings : EverestModuleSettings
 
         public override void LeftPressed()
         {
-            OnReset?.Invoke();
+            OnOriginal?.Invoke();
         }
 
         public override void RightPressed()
         {
-            OnReset?.Invoke();
+            OnRestore?.Invoke();
         }
 
         // ---- 高亮行跟踪（供菜单里的试听键使用）----
@@ -166,15 +167,28 @@ public sealed class CustomSfxSettings : EverestModuleSettings
                 replacer.PreviewSlot(captured.Id);
             });
 
-            // 左右键：已绑定时一键恢复原版。
-            item.OnReset = () =>
+            // 左键：恢复原版（不删文件，先收起来）；右键：切回刚才收起来的那个文件。
+            item.OnOriginal = () =>
             {
                 var replacer = Replacer;
-                if (replacer != null && replacer.HasBinding(captured))
+                if (replacer != null && replacer.DisableSlot(captured))
                 {
-                    replacer.UnbindSlot(captured);
                     item.Label = SlotLabel(captured);
                     Audio.Play(SFX.ui_main_button_back);
+                }
+                else
+                {
+                    Audio.Play(SFX.ui_main_button_invalid);
+                }
+            };
+
+            item.OnRestore = () =>
+            {
+                var replacer = Replacer;
+                if (replacer != null && replacer.EnableSlot(captured))
+                {
+                    item.Label = SlotLabel(captured);
+                    Audio.Play(SFX.ui_main_button_select);
                 }
                 else
                 {
@@ -249,12 +263,18 @@ public sealed class CustomSfxSettings : EverestModuleSettings
     private string SlotLabel(SfxSlot slot)
     {
         var name = slot.GetDisplayName();
+        var original = Dialog.Clean("customsfxreplacer_original", Dialog.Language);
         var file = Replacer?.GetBindingFileName(slot);
-        if (string.IsNullOrEmpty(file))
+        if (!string.IsNullOrEmpty(file))
         {
-            file = Dialog.Clean("customsfxreplacer_original", Dialog.Language);
+            return name + "：" + file;
         }
-        return name + "：" + file;
+
+        // 被左键收起时也把文件名带上，提示右键能切回来。
+        var off = Replacer?.GetDisabledFileName(slot);
+        return string.IsNullOrEmpty(off)
+            ? name + "：" + original
+            : name + "：" + original + " → " + off;
     }
 
     private string ActivePackLabel()
